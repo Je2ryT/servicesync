@@ -4,7 +4,7 @@ import { S, T, ui, me } from '../state.js';
 import { esc } from '../util.js';
 import { ic } from '../icons.js';
 import { t, lang } from '../i18n.js';
-import { REPORTS, GROUPS, RANGES, reportDef, rangeOf, cellText, attendanceByDate, attendanceByMonth, attendanceByCategory } from '../reportdefs.js';
+import { REPORTS, GROUPS, RANGES, reportDef, rangeOf, isPeriod, cellText, periodTotals, attendanceByDate, attendanceByMonth, attendanceByCategory } from '../reportdefs.js';
 import { catName, everyone } from '../people.js';
 import { flowList, flowName } from '../flows.js';
 import { runReport, loadSchedules } from '../data.js';
@@ -51,25 +51,33 @@ function vSchedules() {
 function controls(id) {
   const p = paramsOf(id); const out = [];
   if (id === 'person') out.push(`<label class="f">${esc(t('person'))}<select data-act="rptParam" data-k="member"><option value="">—</option>${everyone().map(m => `<option value="${esc(m.id)}" ${m.id === p.member ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>`);
-  if ('range' in p) out.push(`<label class="f">${esc(t('range'))}<select data-act="rptParam" data-k="range">${Object.entries(RANGES).map(([k, r]) => `<option value="${k}" ${k === p.range ? 'selected' : ''}>${esc(L(r.label))}</option>`).join('')}</select></label>`);
+  if ('range' in p) {
+    const opts = list => list.map(([k, r]) => `<option value="${k}" ${k === p.range ? 'selected' : ''}>${esc(L(r.label))}</option>`).join('');
+    const all = Object.entries(RANGES); const per = all.filter(([k]) => isPeriod(k)), roll = all.filter(([k]) => !isPeriod(k));
+    out.push(`<label class="f">${esc(t('range'))}<select data-act="rptParam" data-k="range"><optgroup label="${esc(t('range'))}">${opts(per)}</optgroup><optgroup label="—">${opts(roll)}</optgroup></select></label>`);
+    if (isPeriod(p.range)) out.push(`<div class="rpt-nav"><button class="ib" data-act="rptShift" data-step="-1" aria-label="${esc(t('prevPeriod'))}">${ic('left')}</button>
+      <label class="f">${esc(t('periodOn'))}<input type="date" data-act="rptParam" data-k="at" value="${esc(p.at || T.todayIso)}"></label>
+      <button class="ib" data-act="rptShift" data-step="1" aria-label="${esc(t('nextPeriod'))}">${ic('right')}</button>${p.at && p.at !== T.todayIso ? `<button class="btn link" data-act="rptToday">${esc(t('thisPeriod'))}</button>` : ''}</div>`);
+  }
   const num = (k, label, max) => `<label class="f">${esc(t(label))}<input type="number" min="${k === 'days' ? 0 : 1}" max="${max}" data-act="rptParam" data-k="${k}" value="${esc(p[k])}"></label>`;
   if ('weeks' in p) out.push(num('weeks', 'weeksAway', 52), num('min', 'minVisits', 26));
   if ('days' in p) out.push(num('days', 'noNoteDays', 3650));
-  return `<div class="rpt-ctl">${out.join('')}</div>`;
+  return `<div class="rpt-ctl noprint">${out.join('')}</div>`;
 }
 
 export function vReport(id) {
   const def = reportDef(id); const st = stateOf(id); const rows = st.rows || [];
-  const r = 'range' in paramsOf(id) ? rangeOf(paramsOf(id).range, T.todayIso) : null;
-  const head = `<div class="head"><div><button class="btn link" data-act="rptBack">${ic('left')} ${esc(t('allReports'))}</button><h1>${esc(L(def.title))}</h1><p class="sub">${esc(L(def.desc))}${r ? ` · ${esc(r.from)} → ${esc(r.to)}` : ''}</p></div>
-    <div class="row"><button class="btn" data-act="rptCsv" ${st.rows ? '' : 'disabled'}>${ic('share')} ${esc(t('downloadCsv'))}</button>${can('reports') && !def.noSchedule ? `<button class="btn" data-act="rschNew">${ic('send')} ${esc(t('emailWeekly'))}</button>` : ''}</div></div>`;
+  const p = paramsOf(id); const r = 'range' in p ? rangeOf(p.range, T.todayIso, p.at) : null;
+  const when = r ? (isPeriod(p.range) ? periodLabel(p.range, r) : `${r.from} → ${r.to}`) : '';
+  const head = `<div class="head"><div><button class="btn link noprint" data-act="rptBack">${ic('left')} ${esc(t('allReports'))}</button><h1>${esc(L(def.title))}${when && isPeriod(p.range) ? ` · ${esc(when)}` : ''}</h1><p class="sub">${esc(L(def.desc))}${when && !isPeriod(p.range) ? ` · ${esc(when)}` : r ? ` · ${esc(r.from)} → ${esc(r.to)}` : ''}</p></div>
+    <div class="row noprint"><button class="btn" data-act="rptCsv" ${st.rows ? '' : 'disabled'}>${ic('share')} ${esc(t('downloadCsv'))}</button><button class="btn" data-act="repPrint" ${st.rows ? '' : 'disabled'}>${ic('list')} ${esc(t('printPdf'))}</button>${can('reports') && !def.noSchedule ? `<button class="btn" data-act="rschNew">${ic('send')} ${esc(t('emailWeekly'))}</button>` : ''}</div></div>`;
   let body;
   if (st.missing) body = dbNeeded('migrations/009-reports.sql');
   else if (st.idle) body = `<div class="card empty">${esc(t('choosePersonFirst'))}</div>`;
   else if (st.loading) body = `<div class="card empty">${esc(t('loading'))}</div>`;
   else if (st.error) body = `<div class="card empty">${esc(st.error)}</div>`;
   else if (!rows.length) body = `<div class="card empty">${esc(t('noRows'))}</div>`;
-  else body = id === 'attendance' ? vAttendance(rows) : id === 'person' ? vPerson(rows, r) : id === 'absentees' ? vAbsentees(def, rows) : `<section class="card">${table(def, rows)}</section>`;
+  else body = id === 'summary' ? vSummary(rows) : id === 'attendance' ? vAttendance(rows) : id === 'person' ? vPerson(rows, r) : id === 'absentees' ? vAbsentees(def, rows) : `<section class="card">${table(def, rows)}</section>`;
   return head + controls(id) + body;
 }
 
@@ -90,6 +98,34 @@ function vAbsentees(def, rows) {
     <button class="btn" data-act="rptFlow" ${n && flowList().length ? '' : 'disabled'}>${ic('users')} ${esc(t('addToFollowup'))}</button>
     <button class="btn cta" data-act="contact" data-src="report" data-label="${esc(t('selectedN', { n }))}" ${n ? '' : 'disabled'}>${ic('send')} ${esc(t('contactN', { n }))}</button></div></div>`;
   return `<section class="card">${bar}${table(def, rows, { select: true })}</section>`;
+}
+
+/** "November 2026", "Week of Nov 23", "Sunday, November 30, 2026", "2026". */
+export function periodLabel(range, r) {
+  const loc = lang() === 'fr' ? 'fr-FR' : 'en-US'; const d = s => new Date(s + 'T12:00:00');
+  const per = RANGES[range]?.period;
+  if (per === 'day') return d(r.from).toLocaleDateString(loc, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  if (per === 'week') return t('weekOf', { d: d(r.from).toLocaleDateString(loc, { month: 'short', day: 'numeric', year: 'numeric' }) });
+  if (per === 'month') return d(r.from).toLocaleDateString(loc, { month: 'long', year: 'numeric' });
+  return r.from.slice(0, 4);
+}
+
+/* ---------- period summary: services and events held, head counts, new people ---------- */
+function vSummary(rows) {
+  const x = periodTotals(rows); const c = ctx(); const held = rows.filter(r => r.kind !== 'person'); const people = rows.filter(r => r.kind === 'person');
+  const day = v => esc(cellText({ fmt: 'date' }, v, c)); const n = v => (v == null ? '' : esc(v));
+  const name = r => esc(cellText({ fmt: 'item' }, r.name, c));
+  return `<div class="rep-stats"><div><span>${esc(t('servicesHeld'))}</span><b>${x.services}</b>${x.events ? `<small>${esc(t('plusEvents', { n: x.events }))}</small>` : ''}</div>
+      <div><span>${esc(t('headCount'))}</span><b>${x.headcount}</b><small>${esc(t('adultsKids', { a: x.adults, k: x.kids }))}</small></div>
+      <div><span>${esc(t('avgHeadcount'))}</span><b>${x.avg ?? '—'}</b><small>${esc(t('ofCounted', { n: x.counted, total: held.length }))}</small></div>
+      <div><span>${esc(t('checkedIn'))}</span><b>${x.checkedIn}</b><small>${x.firstTime} ${esc(t('firstVisits').toLowerCase())}</small></div>
+      <div><span>${esc(t('newPeople'))}</span><b>${x.people}</b></div></div>
+    <section class="card"><div class="ch"><h3>${esc(t('servicesEvents'))}</h3></div>${held.length ? `<div class="rpt-wrap"><table class="rpt-t"><thead><tr><th>${esc(t('date'))}</th><th>${esc(L(reportDef('summary').columns[2].label))}</th><th class="n">${esc(t('adults'))}</th><th class="n">${esc(t('kids'))}</th><th class="n">${esc(t('headCount'))}</th><th class="n">${esc(t('checkedIn'))}</th><th class="n">${esc(t('firstVisits'))}</th></tr></thead>
+      <tbody>${held.map(r => `<tr><td>${day(r.date)}</td><td><button class="btn link" data-act="openReport" data-id="${esc(r.sunday_id)}" data-svc="${esc(r.svc)}">${name(r)}</button>${r.kind === 'event' ? ` <span class="pill mute">${esc(cellText({ fmt: 'kind' }, 'event', c))}</span>` : ''}</td>
+        ${r.headcount == null ? `<td class="n" colspan="3"><button class="btn link sm noprint" data-act="openReport" data-id="${esc(r.sunday_id)}" data-svc="${esc(r.svc)}">${esc(t('countIt'))}</button><span class="print-only">${esc(t('notCounted'))}</span></td>` : `<td class="n">${n(r.adults)}</td><td class="n">${n(r.kids)}</td><td class="n"><b>${n(r.headcount)}</b></td>`}
+        <td class="n">${n(r.checked_in)}</td><td class="n">${n(r.first_time)}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${esc(t('nothingHeld'))}</div>`}</section>
+    <section class="card"><div class="ch"><h3>${esc(t('newPeople'))}</h3><span class="sub" style="margin:0;font-size:.82rem">${people.length}</span></div>${people.length ? `<div class="rpt-wrap"><table class="rpt-t"><thead><tr><th>${esc(t('date'))}</th><th>${esc(t('person'))}</th><th>${esc(t('addedBy'))}</th></tr></thead>
+      <tbody>${people.map(r => `<tr><td>${day(r.date)}</td><td><button class="btn link" data-act="openPerson" data-id="${esc(r.member_id)}">${esc(r.name)}</button></td><td>${esc(r.by_whom || '')}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${esc(t('nobodyNew'))}</div>`}</section>`;
 }
 
 /* ---------- attendance: charts and tables ---------- */

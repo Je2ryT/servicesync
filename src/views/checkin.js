@@ -6,6 +6,18 @@ import { ic } from '../icons.js';
 import { searchMembers, isIn, attKey, attendanceSummary, defaultSvc, streak, STATUS, membersList } from '../members.js';
 import { cats, catOf, catName, isVisitor } from '../people.js';
 import { can, isFull } from '../access.js';
+import { docs, visible, svcKeys, svcName } from '../domain.js';
+import { headcountBox, headcountOf } from './reports.js';
+import { canWrite } from './timer.js';
+
+/** Today's services and events, each with its head count (adults and kids in the room). */
+function todayCounts() {
+  const today = docs().filter(d => d.date === T.todayIso && visible(d));
+  if (!today.length) return '';
+  const rows = today.flatMap(d => svcKeys(d).map(s => [d, s]));
+  return `<div class="card ci-hc"><div class="ch"><h3>Head count</h3><span class="sub" style="margin:0;font-size:.82rem">Everyone in the room, checked in or not</span></div>
+    ${rows.map(([d, s]) => `<div class="ci-hc-row"><b>${esc(svcName(d, s))}</b>${headcountBox(d, s, canWrite(d))}</div>`).join('')}</div>`;
+}
 
 export const dbUpdateCard = file => `<div class="card empty">This needs a database update. Run <code>migrations/${file}</code> in Supabase, then reload.</div>`;
 export const ciService = () => ui.ciSvc || defaultSvc();
@@ -37,9 +49,10 @@ export function vCheckin() {
     <div class="ci-wrap">
       <div class="card"><div class="ci-search">${ic('search')}<input type="search" class="draft" id="ciQ" data-act="ciSearch" value="${esc(ui.ciQuery)}" placeholder="Search by name or phone" aria-label="Search members" autocomplete="off"></div>
         <div class="ci-list" id="ciList">${ciListHtml()}</div></div>
-      <div class="card ci-sum"><div class="ch"><h3>Today</h3></div>
+      <div class="ci-side"><div class="card ci-sum"><div class="ch"><h3>Today</h3></div>
         <div class="ci-stats"><div><b>${sum.people}</b><span>People</span></div><div><b>${sum.en}</b><span>English</span></div><div><b>${sum.fr}</b><span>French</span></div><div><b>${sum.newcomers}</b><span>Newcomers</span></div></div>
         <p class="sub" style="padding:0 20px 18px;margin:0">${esc(svcLabel(svc))}: ${sum[svc]} checked in. Someone who comes to both services can be checked into each.</p></div>
+      ${todayCounts()}</div>
     </div>`;
 }
 

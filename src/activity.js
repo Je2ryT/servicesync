@@ -130,6 +130,11 @@ export function describe(e) {
       if (e.op === 'delete') return out(`deleted the event ${q(o.title)} (${day(o.date)})`);
       return out(`edited the event ${q(n.title)}${fields ? ` (${fields})` : ''}`);
     case 'service_reports': {
+      const hc = x => (x && (x.adults != null || x.kids != null) ? `${x.adults ?? 0} adults, ${x.kids ?? 0} kids` : null);
+      if (e.op !== 'delete' && hc(n) !== hc(o)) {
+        const rest = JSON.stringify([o.notes || {}, o.summary || null, o.followups || null]) === JSON.stringify([n.notes || {}, n.summary || null, n.followups || null]);
+        if (rest) return out(hc(n) ? `recorded a head count of ${hc(n)} · ${service(r.sunday_id, r.svc)}` : `cleared the head count · ${service(r.sunday_id, r.svc)}`);
+      }
       if (e.op === 'insert' && !Object.keys(n.notes || {}).length && !n.summary && !n.followups) return null;   // the empty report a first note creates
       const on = o.notes || {}, nn = n.notes || {};
       const parts = [...new Set([...Object.keys(on), ...Object.keys(nn)])].filter(k => JSON.stringify(on[k]) !== JSON.stringify(nn[k])).map(k => (nn[k] || on[k]).item || 'a segment');

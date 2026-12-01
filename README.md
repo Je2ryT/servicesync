@@ -32,6 +32,7 @@ Database updates live in `migrations/`, numbered in order. For each one: in Supa
 | 014 | `014-hide-admin-list.sql` | Only full administrators see who the administrators are | Others see only their own access. |
 | 015 | `015-event-services.sql` | Calendar events linked to their service plan and printable layout | Until it runs, the calendar still links Sundays and special services to their layouts; only “Plan it as a service” waits for it. |
 | 016 | `016-events-on-schedule.sql` | Every calendar event is on the Schedule, and the other way round | Upcoming events get a draft Schedule entry; Schedule special events get a calendar entry. Deleting one deletes the other. |
+| 017 | `017-headcount-period-reports.sql` | Head counts (adults and kids) on every service and event; the Period summary report by day, week, month or year | Until it runs, everything else works; the head count boxes ask for this update and the Period summary report can’t load. |
 
 Run `npm test` to apply `schema.sql` and every migration to a throwaway local Postgres and check the access rules, without touching Supabase.
 

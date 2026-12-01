@@ -18,6 +18,23 @@ import { can, isFull } from '../access.js';
 
 export const reportOf = (sunId, svc) => S.reports[sunId + '|' + svc] || { notes: {}, summary: '', followups: '' };
 
+/** A service's head count, or null before anyone counted. */
+export function headcountOf(sunId, svc) {
+  const r = S.reports[sunId + '|' + svc];
+  return r && (r.adults != null || r.kids != null) ? { adults: r.adults, kids: r.kids, total: (r.adults || 0) + (r.kids || 0), by: r.countedBy, at: r.countedAt } : null;
+}
+
+/** Adults and kids counted in the room (with the total), editable by whoever can write the service's report. */
+export function headcountBox(doc, svc, edit) {
+  const h = headcountOf(doc.id, svc); const k = doc.id + '|' + svc + '|hc'; const st = saveState(k);
+  const who = h?.by ? `Counted by ${esc(pname(h.by))}${h.at ? ' · ' + new Date(h.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''}` : '';
+  if (ui.headcountMissing) return '<p class="sub" style="margin:0">Head counts need a database update. Run <code>migrations/017-headcount-period-reports.sql</code> in Supabase, then reload.</p>';
+  if (!edit) return h ? `<div class="hc ro"><div><span>Adults</span><b>${h.adults ?? '—'}</b></div><div><span>Kids</span><b>${h.kids ?? '—'}</b></div><div class="hc-total"><span>Total</span><b>${h.total}</b></div></div>${who ? `<div class="rep-by">${who}</div>` : ''}` : '<p class="rep-text empty-note">Not counted yet.</p>';
+  const box = (f, label) => `<label class="f">${label}<input type="number" inputmode="numeric" min="0" max="100000" step="1" class="draft" data-act="hcSave" data-sun="${esc(doc.id)}" data-svc="${svc}" data-k="${f}" value="${h?.[f] ?? ''}" placeholder="0" aria-label="${label} · ${esc(svcName(doc, svc))}"></label>`;
+  return `<div class="hc" data-hc="${esc(k)}">${box('adults', 'Adults')}${box('kids', 'Kids')}<div class="hc-total"><span>Total</span><b>${h ? h.total : '—'}</b></div></div>
+    <div class="rep-meta"><span class="rep-st ${ui.repSave[k] || ''}">${st}</span>${who ? `<span class="rep-by" style="margin:0">${who}</span>` : ''}</div>`;
+}
+
 /** The segments a report covers: what the timer ran if it was used, otherwise the order of service. */
 export function reportSegments(doc, svc) {
   const t = timerOf(doc.id, svc); const items = t ? t.items : (tplFor(doc, svc).order || []);
@@ -37,7 +54,7 @@ export function reportStats(doc, svc) {
   let ran = null;
   if (t?.endedAt && t.startedAt) { const total = t.items.reduce((a, o) => a + (+o.min || 0) * 60, 0); const actual = (t.endedAt - t.startedAt) / 1000; ran = { actual, diff: Math.round((actual - total) / 60) }; }
   const notes = Object.keys(rep.notes).length + (rep.summary ? 1 : 0) + (rep.followups ? 1 : 0);
-  return { people: att.length, newcomers, ran, notes, team: new Set(asgOf(doc.id, svc).map(a => a.person)).size };
+  return { people: att.length, newcomers, ran, notes, head: headcountOf(doc.id, svc), team: new Set(asgOf(doc.id, svc).map(a => a.person)).size };
 }
 
 const saveState = key => { const s = ui.repSave[key]; return s === 'saving' ? 'Saving…' : s === 'saved' ? 'Saved' : s === 'error' ? 'Not saved' : ''; };
@@ -60,8 +77,9 @@ function vReport(doc, svc) {
       <h1>${esc(svcName(doc, svc))}</h1><p class="sub">${esc(fmt(doc.date, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }))} · ${esc(timeRange(doc, svc))}</p></div>
        <div class="row noprint"><button class="btn" data-act="openLayout" data-id="${esc(doc.id)}" data-svc="${svc}">${ic('list')} ${esc(t('serviceLayout'))}</button><button class="btn" data-act="openLive" data-id="${esc(doc.id)}" data-svc="${svc}">${ic('live')} Live view</button><button class="btn" data-act="repPrint">${ic('share')} Print / PDF</button></div></div>
     ${can ? '' : '<p class="sub noprint">Reports can be written by people on the roster once the Sunday is published.</p>'}
-    <div class="rep-stats"><div><span>Attendance</span><b>${st.people}</b><small>checked in</small></div><div><span>Newcomers</span><b>${st.newcomers}</b><small>first visits</small></div>
+    <div class="rep-stats"><div><span>Head count</span><b>${st.head ? st.head.total : '—'}</b><small>${st.head ? `${st.head.adults ?? 0} adults · ${st.head.kids ?? 0} kids` : 'not counted yet'}</small></div><div><span>Attendance</span><b>${st.people}</b><small>checked in</small></div><div><span>Newcomers</span><b>${st.newcomers}</b><small>first visits</small></div>
       <div><span>Length</span><b>${ranText}</b></div><div><span>Serving</span><b>${st.team}</b><small>on the team</small></div></div>
+    <section class="card"><div class="ch"><h3>Head count</h3><span class="sub" style="margin:0;font-size:.82rem">Everyone in the room, checked in or not</span></div><div class="rep-box">${headcountBox(doc, svc, can)}</div></section>
     <section class="card"><div class="ch"><h3>Order of service &amp; notes</h3><span class="sub" style="margin:0;font-size:.82rem">${timed ? 'Planned and actual times from the live timer' : 'Times as planned'}</span></div>
       <div class="rep-segs">${segs.map(s => {
         const n = rep.notes[s.id]; const over = s.actual != null && s.actual - s.planned >= 60;
@@ -101,6 +119,6 @@ function vServiceReports() {
   return `<div><h1>Reports</h1><p class="sub">A report for every service: notes on each part of the order of service, timing, attendance and follow-ups.</p></div>
     <div class="card rep-list">${list.map(d => `<div class="rep-day"><div class="rep-date"><b>${esc(fmt(d.date, { month: 'short', day: 'numeric' }))}</b><span>${esc(fmt(d.date, { weekday: 'long' }))}${d.date === T.todayIso ? ' · today' : d.date > T.todayIso ? ' · upcoming' : ''}</span></div>
       <div class="rep-svcs">${svcKeys(d).map(s => { const st = reportStats(d, s); return `<button class="rep-item" data-act="openReport" data-id="${esc(d.id)}" data-svc="${s}"><b>${esc(svcName(d, s))}</b>
-        <span>${st.notes ? `<span class="pill info">${st.notes} note${st.notes === 1 ? '' : 's'}</span>` : '<span class="pill mute">NO NOTES</span>'}${st.people ? `<span class="pill ok">${st.people} present</span>` : ''}${st.ran ? `<span class="pill ${st.ran.diff > 2 ? 'warn' : 'mute'}">${st.ran.diff > 0 ? '+' : ''}${st.ran.diff} MIN</span>` : ''}</span>${ic('right')}</button>`; }).join('')}</div>
+        <span>${st.notes ? `<span class="pill info">${st.notes} note${st.notes === 1 ? '' : 's'}</span>` : '<span class="pill mute">NO NOTES</span>'}${st.head ? `<span class="pill ok">${st.head.total} counted</span>` : ''}${st.people ? `<span class="pill ok">${st.people} present</span>` : ''}${st.ran ? `<span class="pill ${st.ran.diff > 2 ? 'warn' : 'mute'}">${st.ran.diff > 0 ? '+' : ''}${st.ran.diff} MIN</span>` : ''}</span>${ic('right')}</button>`; }).join('')}</div>
       <div class="rep-lay">${svcKeys(d).map(s => `<button class="btn link sm" data-act="openLayout" data-id="${esc(d.id)}" data-svc="${s}">${ic('list')} ${esc(t('layoutBtn'))} · ${esc(svcName(d, s))}</button>`).join('')}</div></div>`).join('')}</div>`;
 }

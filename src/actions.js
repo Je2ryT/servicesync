@@ -3,7 +3,7 @@ import { S, ui, me, T, forgetStage } from './state.js';
 import { TABS } from './config.js';
 import { esc, fmt, ym, shiftMonth, monthName, sundaysOf, uid } from './util.js';
 import { ic } from './icons.js';
-import { sb, q, reload, saveSun, ensureSun, timerAction, saveReport, loadActivity, loadProfile, loadMessages, loadRecipients, sendMessage, loadSchedules } from './data.js';
+import { sb, q, reload, saveSun, ensureSun, timerAction, saveReport, saveHeadcount, loadActivity, loadProfile, loadMessages, loadRecipients, sendMessage, loadSchedules } from './data.js';
 import { toast, modal, closeModal } from './ui.js';
 import { render } from './render.js';
 import {
@@ -28,7 +28,7 @@ import { stepsOf } from './flows.js';
 import { parseCsv, detectColumns, memberRows, newFamilies } from './importer.js';
 import { fold, searchMembers } from './members.js';
 import { timeRange } from './views/shared.js';
-import { reportDef, reportCsv, csvName } from './reportdefs.js';
+import { reportDef, reportCsv, csvName, shiftPeriod } from './reportdefs.js';
 import { removeForm, accessForm } from './views/admins.js';
 import { layoutPicker, readPicker, pickerError, storedValue, newLayoutItems, langOfNew, SUNDAY, FRENCH } from './views/layoutpick.js';
 import { placeholderForm } from './views/layout.js';
@@ -399,8 +399,8 @@ export const H = {
   },
 
   /* service reports */
-  openReport(el) { ui.rep = el.dataset.id + '|' + el.dataset.svc; ui.tab = 'reports'; render(); window.scrollTo(0, 0); },
-  repBack() { ui.rep = null; render(); window.scrollTo(0, 0); },
+  openReport(el) { if (ui.tab === 'reports' && ui.rsub === 'church') ui.repFrom = 'church'; ui.rsub = 'reports'; ui.rep = el.dataset.id + '|' + el.dataset.svc; ui.tab = 'reports'; render(); window.scrollTo(0, 0); },
+  repBack() { ui.rep = null; if (ui.repFrom) { ui.rsub = ui.repFrom; ui.repFrom = null; } render(); window.scrollTo(0, 0); },
   repPrint() { window.print(); },
   async repNote(el) {
     const { sun, svc, key, item } = el.dataset; const k = sun + '|' + svc + '|' + key;
@@ -409,6 +409,20 @@ export const H = {
     const ok = await saveReport(sun, svc, key, item, el.value);
     show(ok ? 'saved' : 'error', ok ? 'Saved' : 'Not saved');
     if (ok) reload();
+  },
+
+  /* head counts (017): saved when either box changes */
+  async hcSave(el) {
+    const { sun, svc } = el.dataset; const k = sun + '|' + svc + '|hc'; const box = el.closest('.hc');
+    const num = f => { const v = box?.querySelector(`[data-k="${f}"]`)?.value.trim(); if (!v) return null; const n = Math.round(+v); return Number.isFinite(n) && n >= 0 ? Math.min(n, 100000) : NaN; };
+    const adults = num('adults'), kids = num('kids');
+    const show = (v, t) => { ui.repSave[k] = v; const st = box?.parentElement.querySelector('.rep-st'); if (st) { st.className = 'rep-st ' + v; st.textContent = t; } };
+    if (Number.isNaN(adults) || Number.isNaN(kids)) { show('error', 'Use whole numbers, 0 or more'); return; }
+    const tot = box?.querySelector('.hc-total b'); if (tot) tot.textContent = adults == null && kids == null ? '—' : (adults || 0) + (kids || 0);
+    show('saving', 'Saving…');
+    const ok = await saveHeadcount(sun, svc, adults, kids);
+    show(ok ? 'saved' : 'error', ok ? 'Saved' : 'Not saved');
+    if (ok) { Object.keys(ui.rpt.cache).filter(x => x.startsWith('summary')).forEach(x => delete ui.rpt.cache[x]); reload(); }
   },
 
   /* activity log */
@@ -586,6 +600,8 @@ export const H = {
   rptOpen(el) { ui.rpt.open = el.dataset.id; ui.rpt.sel = []; render(); window.scrollTo(0, 0); },
   rptBack() { ui.rpt.open = null; ui.rpt.sel = []; render(); },
   rptParam(el) { const id = ui.rpt.open; if (!id) return; const p = ui.rpt.params[id] || (ui.rpt.params[id] = { ...reportDef(id).params }); p[el.dataset.k] = el.value; render(); },
+  rptShift(el) { const id = ui.rpt.open; if (!id) return; const p = ui.rpt.params[id] || (ui.rpt.params[id] = { ...reportDef(id).params }); p.at = shiftPeriod(p.range, p.at || T.todayIso, +el.dataset.step); render(); },
+  rptToday() { const id = ui.rpt.open; if (id && ui.rpt.params[id]) { ui.rpt.params[id].at = ''; render(); } },
   rptRefresh() { const id = ui.rpt.open; if (id) { delete ui.rpt.cache[keyOf(id)]; render(); } },
   rptCsv() { const id = ui.rpt.open; const rows = ui.rpt.cache[keyOf(id)]?.rows; if (rows) download(csvName(reportDef(id), T.todayIso), reportCsv(reportDef(id), rows, rptCtx())); },
   rptSel(el) { const s = new Set(ui.rpt.sel); el.checked ? s.add(el.dataset.id) : s.delete(el.dataset.id); ui.rpt.sel = [...s]; render(); },
@@ -601,7 +617,7 @@ export const H = {
     const { ok, bad } = parseEmails(val('rsTo')); const err = document.getElementById('rsErr');
     if (bad.length || !ok.length) { if (err) err.textContent = t('badEmails', { list: bad.join(', ') || '—' }); return; }
     if (ok.length > 20) { if (err) err.textContent = t('badEmails', { list: ok.slice(20).join(', ') }); return; }
-    const id = el.dataset.id; const row = { report: id, params: { ...(ui.rpt.params[id] || reportDef(id).params) }, recipients: ok, weekday: +val('rsDay'), lang: val('rsLang') === 'fr' ? 'fr' : 'en' };
+    const id = el.dataset.id; const { at, ...params } = ui.rpt.params[id] || reportDef(id).params; const row = { report: id, params, recipients: ok, weekday: +val('rsDay'), lang: val('rsLang') === 'fr' ? 'fr' : 'en' };
     closeModal(); if (await q(sb.from('report_schedules').insert(row))) { ui.rpt.sched.loaded = false; toast(t('saved')); loadSchedules(); }
   },
   async rschToggle(el) { const x = ui.rpt.sched.rows.find(r => r.id === el.dataset.id); if (x && await q(sb.from('report_schedules').update({ active: !x.active }).eq('id', x.id))) loadSchedules(); },
@@ -825,6 +841,6 @@ export const H = {
 };
 
 /* Actions fired by `change` or `input` instead of `click`. */
-export const CHANGE = new Set(['accFull', 'assign', 'useTpl', 'tLang', 'impFile', 'impMap', 'impOpt', 'repNote', 'actArea', 'actActor', 'pf', 'pfLoad', 'pSel', 'pBulkCat', 'pFamPick', 'cmpChannel', 'fuMine', 'fuAssign', 'fuDue', 'rptParam', 'rptSel', 'rptSelAll', 'layName', 'phRole', 'lpMode', 'lpTpl']);
+export const CHANGE = new Set(['accFull', 'assign', 'useTpl', 'tLang', 'impFile', 'impMap', 'impOpt', 'repNote', 'hcSave', 'actArea', 'actActor', 'pf', 'pfLoad', 'pSel', 'pBulkCat', 'pFamPick', 'cmpChannel', 'fuMine', 'fuAssign', 'fuDue', 'rptParam', 'rptSel', 'rptSelAll', 'layName', 'phRole', 'lpMode', 'lpTpl']);
 export const INPUT = new Set(['cFind', 'tName', 'oItem', 'oMin', 'ckText', 'ciSearch', 'actText', 'pfQ', 'cmpSubject', 'cmpBody']);
 export { TABS, ic };
