@@ -359,7 +359,10 @@ main.stage-wrap{padding:0;max-width:none;display:block}
 
 /* ---------- check-in ---------- */
 .ci-wrap{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:20px;align-items:start}
-@media (max-width:900px){.ci-wrap{grid-template-columns:minmax(0,1fr)}.ci-sum{order:-1}}
+@media (max-width:900px){.ci-wrap{grid-template-columns:minmax(0,1fr)}.ci-side{order:-1}}
+.ci-side{display:grid;gap:20px;align-content:start}
+.ci-hc-row{padding:12px 20px 14px;border-top:1px solid var(--line);display:grid;gap:8px}
+.ci-hc-row>b{font-size:.92rem}
 .ci-search{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
 .ci-search svg.i{color:var(--muted)}
 .ci-search input{flex:1;min-width:0;border:0;background:none;font-size:1.1rem;padding:6px 0;outline:none}
@@ -423,7 +426,17 @@ main.stage-wrap{padding:0;max-width:none;display:block}
 
 /* ---------- service reports ---------- */
 .rep-head .btn.link{padding-left:0;margin-bottom:4px}
-.rep-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.rep-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}
+.rpt-nav{display:flex;align-items:flex-end;gap:6px}.rpt-nav .f{margin:0}.rpt-nav .ib{margin-bottom:4px}
+.rep-box .hc{max-width:560px}
+.hc{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end}
+.hc .f{margin:0}
+.hc input{font-size:1.15rem;font-weight:600;font-variant-numeric:tabular-nums}
+.hc-total{display:grid;gap:2px;min-width:72px;text-align:right;padding-bottom:6px}
+.hc-total span,.hc.ro span{font-size:.75rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.hc-total b{font-size:1.5rem;font-variant-numeric:tabular-nums}
+.hc.ro{grid-template-columns:repeat(3,minmax(0,1fr))}
+.hc.ro>div{display:grid;gap:2px}.hc.ro b{font-size:1.3rem;font-variant-numeric:tabular-nums}.hc.ro .hc-total{text-align:left;padding:0}
 @media (max-width:700px){.rep-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .rep-stats>div{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:grid;gap:2px;box-shadow:var(--shadow)}
 .rep-stats span{font-size:.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-weight:600}

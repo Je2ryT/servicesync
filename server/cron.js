@@ -2,7 +2,7 @@
    Each job writes to the messages log with a per-week idempotency key, so a repeated
    cron call never sends the same email twice. */
 import { resendBatch, resendEmail, escapeHtml, appUrl } from './lib.js';
-import { reportDef, reportCsv, cellText, summaryOf, csvName } from '../src/reportdefs.js';
+import { reportDef, reportCsv, cellText, summaryOf, csvName, isPeriod } from '../src/reportdefs.js';
 
 /** Monday of the week of `d`, as YYYY-MM-DD (UTC). */
 export function weekOf(d = new Date()) {
@@ -61,7 +61,9 @@ export async function scheduledReports({ db, env = process.env, fetch = globalTh
   for (const s of list) {
     const def = reportDef(s.report); if (!def || def.noSchedule) continue;
     const lang = s.lang === 'fr' ? 'fr' : 'en'; const ctx = { lang, cat: id => (lang === 'fr' && cats[id]?.name_fr) || cats[id]?.name || id };
-    const args = def.args(s.params || {}, today); const names = Object.keys(args);
+    // A day, week, month or year is the one that holds yesterday: a Monday email covers the week that just ended.
+    const params = { ...(s.params || {}) }; if (isPeriod(params.range)) { const y = new Date(today + 'T00:00:00Z'); y.setUTCDate(y.getUTCDate() - 1); params.at = y.toISOString().slice(0, 10); }
+    const args = def.args(params, today); const names = Object.keys(args);
     const rows = await db.q(`select * from ${def.rpc}(${names.map((k, i) => `${k} => $${i + 1}`).join(', ')})`, names.map(k => args[k]));
     const title = def.title[lang]; const summary = summaryOf(def, rows, lang);
     const subject = `${title} · ${summary}`;

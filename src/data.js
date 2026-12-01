@@ -63,6 +63,7 @@ export async function loadAll() {
   const events = {}; rows('events').forEach(r => { events[r.id] = { title: r.title, date: r.date, start: r.start_time || '', end: r.end_time || '', location: r.location || '', description: r.description || '', serviceId: r.service_id || null }; });
   ui.eventLinkMissing = rows('events').length > 0 && !('service_id' in rows('events')[0]);   // migration 015 not run yet
   ui.reportsMissing = !!by.service_reports.error;   // migration 004 not run yet
+  ui.headcountMissing = rows('service_reports').length > 0 && !('adults' in rows('service_reports')[0]);   // migration 017 not run yet
   const reports = {}; rows('service_reports').forEach(r => { reports[r.sunday_id + '|' + r.svc] = reportRow(r); });
   ui.permsMissing = rows('admins').length > 0 && !('perms' in rows('admins')[0]);   // migration 012 not run yet
   const admins = {}; rows('admins').forEach(r => { admins[String(r.email).toLowerCase()] = { by: r.added_by || '', at: r.added_at ? Date.parse(r.added_at) : null, perms: Array.isArray(r.perms) ? r.perms : null }; });   // only administrators can read this list
@@ -104,7 +105,15 @@ export async function timerAction(sunId, svc, op, arg = {}) {
 }
 
 /** A service_reports row as the app uses it. */
-export const reportRow = r => ({ notes: r.notes || {}, summary: r.summary || '', followups: r.followups || '', layout: r.layout || {}, updatedAt: Date.parse(r.updated_at), by: r.updated_by });
+export const reportRow = r => ({ notes: r.notes || {}, summary: r.summary || '', followups: r.followups || '', layout: r.layout || {}, updatedAt: Date.parse(r.updated_at), by: r.updated_by,
+  adults: r.adults ?? null, kids: r.kids ?? null, countedBy: r.counted_by || null, countedAt: r.counted_at ? Date.parse(r.counted_at) : null });
+
+/** Save a service's head count (adults and kids; null clears a number). */
+export async function saveHeadcount(sunId, svc, adults, kids) {
+  const r = await q(sb.rpc('save_headcount', { p_sunday: sunId, p_svc: svc, p_adults: adults, p_kids: kids }));
+  if (r && r !== true && r.sunday_id) S.reports[sunId + '|' + svc] = reportRow(r);
+  return r !== null;
+}
 
 /** Save one part of a service report (a segment's note, the summary or follow-ups). */
 export async function saveReport(sunId, svc, key, item, text) {

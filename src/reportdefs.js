@@ -5,28 +5,59 @@ const L = (en, fr) => ({ en, fr });
 const col = (k, en, fr, fmt = 'text') => ({ k, label: L(en, fr), fmt });
 
 export const RANGES = {
+  day: { period: 'day', label: L('Day', 'Jour') },
+  week: { period: 'week', label: L('Week', 'Semaine') },
+  month: { period: 'month', label: L('Month', 'Mois') },
+  year: { period: 'year', label: L('Year', 'Année') },
   '4w': { days: 28, label: L('Last 4 weeks', '4 dernières semaines') },
   '12w': { days: 84, label: L('Last 12 weeks', '12 dernières semaines') },
   '6m': { days: 182, label: L('Last 6 months', '6 derniers mois') },
   '12m': { days: 365, label: L('Last 12 months', '12 derniers mois') },
   ytd: { days: null, label: L('This year', 'Cette année') },
 };
+export const isPeriod = range => !!RANGES[range]?.period;
 
 const iso = d => d.toISOString().slice(0, 10);
-/** { from, to } (YYYY-MM-DD) for a range key, ending today. */
-export function rangeOf(range, today) {
-  const t = new Date(today + 'T00:00:00Z'); const r = RANGES[range] || RANGES['12w'];
+const okDate = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && !isNaN(Date.parse(s + 'T00:00:00Z'));
+/**
+ * { from, to } (YYYY-MM-DD) for a range key. Rolling ranges end today; a day, week (Monday to
+ * Sunday), month or year is the one that contains `at` (default today).
+ */
+export function rangeOf(range, today, at) {
+  const r = RANGES[range] || RANGES['12w'];
+  if (r.period) {
+    const a = new Date((okDate(at) ? at : today) + 'T00:00:00Z'); const y = a.getUTCFullYear(), m = a.getUTCMonth();
+    if (r.period === 'day') return { from: iso(a), to: iso(a) };
+    if (r.period === 'week') { const f = new Date(a); f.setUTCDate(f.getUTCDate() - ((a.getUTCDay() + 6) % 7)); const t = new Date(f); t.setUTCDate(t.getUTCDate() + 6); return { from: iso(f), to: iso(t) }; }
+    if (r.period === 'month') return { from: iso(new Date(Date.UTC(y, m, 1))), to: iso(new Date(Date.UTC(y, m + 1, 0))) };
+    return { from: y + '-01-01', to: y + '-12-31' };
+  }
+  const t = new Date(today + 'T00:00:00Z');
   if (r.days == null) return { from: today.slice(0, 4) + '-01-01', to: today };
   const f = new Date(t); f.setUTCDate(f.getUTCDate() - r.days + 1); return { from: iso(f), to: today };
 }
-const span = (p, today) => { const r = rangeOf(p.range, today); return { p_from: r.from, p_to: r.to }; };
+/** The same kind of period, `step` periods earlier (-1) or later (+1): the date to anchor it on. */
+export function shiftPeriod(range, at, step) {
+  const a = new Date(at + 'T00:00:00Z'); const p = RANGES[range]?.period;
+  if (p === 'day') a.setUTCDate(a.getUTCDate() + step);
+  else if (p === 'week') a.setUTCDate(a.getUTCDate() + 7 * step);
+  else if (p === 'month') { a.setUTCDate(1); a.setUTCMonth(a.getUTCMonth() + step); }
+  else if (p === 'year') { a.setUTCDate(1); a.setUTCFullYear(a.getUTCFullYear() + step); }
+  return iso(a);
+}
+const span = (p, today) => { const r = rangeOf(p.range, today, p.at); return { p_from: r.from, p_to: r.to }; };
 const int = (v, d, lo, hi) => { const n = Math.round(+v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 
+const SVC_NAME = { en: L('English service', 'Culte en anglais'), fr: L('French service', 'Culte en français') };
 export const SVC_LABEL = { en: L('English', 'Anglais'), fr: L('French', 'Français'), ev: L('Special', 'Spécial') };
-export const KIND_LABEL = { added: L('Added', 'Ajouté'), category: L('Category', 'Catégorie'), note: L('Note', 'Note'), followup: L('Follow-up finished', 'Suivi terminé'), optout: L('Opt-out', 'Désinscription') };
+export const KIND_LABEL = { service: L('Service', 'Culte'), event: L('Event', 'Événement'), person: L('New person', 'Nouvelle personne'), added: L('Added', 'Ajouté'), category: L('Category', 'Catégorie'), note: L('Note', 'Note'), followup: L('Follow-up finished', 'Suivi terminé'), optout: L('Opt-out', 'Désinscription') };
 
 /** Every report. `args` turns the screen's settings into the database function's arguments. */
 export const REPORTS = [
+  { id: 'summary', rpc: 'report_period_summary', group: 'attendance', params: { range: 'month', at: '' },
+    title: L('Period summary', 'Bilan de la période'), desc: L('Services and events held, head counts, check-ins and new people — for a day, week, month or year.', 'Cultes et événements, comptages, présences et nouvelles personnes — pour un jour, une semaine, un mois ou une année.'),
+    args: span,
+    columns: [col('date', 'Date', 'Date', 'date'), col('kind', 'What', 'Quoi', 'kind'), col('name', 'Name', 'Nom', 'item'), col('adults', 'Adults', 'Adultes', 'num'), col('kids', 'Kids', 'Enfants', 'num'), col('headcount', 'Head count', 'Comptage', 'num'), col('checked_in', 'Checked in', 'Enregistrés', 'num'), col('first_time', 'First visit', 'Première visite', 'num'), col('by_whom', 'Added by', 'Ajouté par')] },
   { id: 'absentees', rpc: 'report_absentees', group: 'attendance', params: { weeks: 4, min: 3 },
     title: L('Absentees', 'Absents'), desc: L('Came regularly, but not lately.', 'Venaient souvent, mais plus ces derniers temps.'),
     args: p => ({ p_weeks: int(p.weeks, 4, 1, 52), p_min: int(p.min, 3, 1, 26) }),
@@ -76,6 +107,7 @@ export function cellText(c, v, ctx = {}) {
     case 'cat': return (ctx.cat && ctx.cat(v)) || v;
     case 'svc': return SVC_LABEL[v]?.[lang] || v;
     case 'kind': return KIND_LABEL[v]?.[lang] || v;
+    case 'item': return SVC_NAME[v]?.[lang] || (v === 'ev' ? SVC_LABEL.ev[lang] : String(v));
     case 'date': return String(v instanceof Date ? iso(v) : v).slice(0, 10);
     case 'datetime': { const d = v instanceof Date ? v : new Date(v); return isNaN(d) ? String(v) : ctx.csv ? d.toISOString().slice(0, 16).replace('T', ' ') : d.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
     default: return String(v);
@@ -113,8 +145,26 @@ export function attendanceByCategory(rows) {
 }
 
 /** Short summary line for emails and the screen. */
+/** Totals for the period summary: services and events held, head counts, check-ins, new people. */
+export function periodTotals(rows) {
+  const t = { services: 0, events: 0, counted: 0, adults: 0, kids: 0, headcount: 0, checkedIn: 0, firstTime: 0, people: 0 };
+  for (const r of rows) {
+    if (r.kind === 'person') { t.people++; continue; }
+    if (r.kind === 'event') t.events++; else t.services++;
+    if (r.headcount != null) { t.counted++; t.adults += +r.adults || 0; t.kids += +r.kids || 0; t.headcount += +r.headcount || 0; }
+    t.checkedIn += +r.checked_in || 0; t.firstTime += +r.first_time || 0;
+  }
+  t.avg = t.counted ? Math.round(t.headcount / t.counted) : null;
+  return t;
+}
+
 export function summaryOf(def, rows, lang = 'en') {
   const fr = lang === 'fr';
+  if (def.id === 'summary') {
+    const x = periodTotals(rows); const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    return fr ? `${pl(x.services, 'culte', 'cultes')} · ${pl(x.events, 'événement', 'événements')} · ${x.headcount} comptés · ${pl(x.people, 'nouvelle personne', 'nouvelles personnes')}`
+      : `${pl(x.services, 'service', 'services')} · ${pl(x.events, 'event', 'events')} · ${x.headcount} counted · ${pl(x.people, 'new person', 'new people')}`;
+  }
   if (def.id === 'attendance') { const d = attendanceByDate(rows); const tot = d.reduce((a, x) => a + x.total, 0); const first = d.reduce((a, x) => a + x.first, 0); return fr ? `${d.length} dates · ${tot} présences · ${first} premières visites` : `${d.length} dates · ${tot} visits · ${first} first visits`; }
   return fr ? `${rows.length} ligne${rows.length === 1 ? '' : 's'}` : `${rows.length} row${rows.length === 1 ? '' : 's'}`;
 }

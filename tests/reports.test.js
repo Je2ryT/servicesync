@@ -10,13 +10,14 @@ vi.mock('../src/data.js', () => {
     reload: () => {}, loadAll: async () => {}, saveSun: async () => true, ensureSun: async () => true, timerAction: async () => true,
     whenLoaded: () => {}, subscribe: () => {}, syncClock: async () => {},
     saveReport: async (...a) => { rpcs.push(a); return true; },
+    saveHeadcount: async (...a) => { rpcs.push(['hc', ...a]); return true; },
   };
 });
 
 const { setState, setNow, me, ui } = await import('../src/state.js');
 const { render } = await import('../src/render.js');
 const { H } = await import('../src/actions.js');
-const { reportSegments, reportStats } = await import('../src/views/reports.js');
+const { reportSegments, reportStats, headcountBox } = await import('../src/views/reports.js');
 
 const T0 = new Date(2026, 10, 1, 9, 0).getTime(); const min = m => m * 60000;
 const items = [{ id: 'e1', item: 'Welcome', min: 5 }, { id: 'e2', item: 'Worship', min: 25 }, { id: 'e3', item: 'Sermon', min: 45 }];
@@ -55,7 +56,7 @@ describe('report contents', () => {
   });
   it('totals attendance, newcomers, length and notes', () => {
     seed({ reports: { '2026-11-01|en': { notes: { e3: { text: 'x' } }, summary: 'Good', followups: '' } } });
-    expect(reportStats({ id: '2026-11-01', date: '2026-11-01' }, 'en')).toEqual({ people: 2, newcomers: 1, ran: { actual: 81 * 60, diff: 6 }, notes: 2, team: 1 });
+    expect(reportStats({ id: '2026-11-01', date: '2026-11-01' }, 'en')).toEqual({ people: 2, newcomers: 1, ran: { actual: 81 * 60, diff: 6 }, notes: 2, head: null, team: 1 });
   });
 });
 
@@ -102,3 +103,29 @@ describe('report screens', () => {
     expect($('main').textContent).toContain('004-service-reports.sql');
   });
 });
+
+describe('head count (017)', () => {
+  it('shows adults, kids and the total on the report and its stats', () => {
+    seed({ reports: { '2026-11-01|en': { notes: {}, summary: '', followups: '', adults: 120, kids: 35, countedBy: 'anna', countedAt: T0 } } });
+    expect(reportStats({ id: '2026-11-01', date: '2026-11-01' }, 'en').head).toMatchObject({ adults: 120, kids: 35, total: 155 });
+    ui.rep = '2026-11-01|en'; render();
+    expect($('.rep-stats').textContent).toContain('155'); expect($('.rep-stats').textContent).toContain('120 adults · 35 kids');
+    expect($('.hc [data-k="adults"]').value).toBe('120'); expect($('.hc-total b').textContent).toBe('155');
+  });
+  it('saves both numbers when one box changes, and an empty box clears it', async () => {
+    seed(); ui.rep = '2026-11-01|en'; render();
+    $('.hc [data-k="adults"]').value = '98'; await H.hcSave($('.hc [data-k="adults"]'));
+    expect(rpcs.at(-1)).toEqual(['hc', '2026-11-01', 'en', 98, null]);
+    expect($('.hc-total b').textContent).toBe('98');
+    $('.hc [data-k="kids"]').value = '-3'; await H.hcSave($('.hc [data-k="kids"]'));
+    expect(rpcs.at(-1)).toEqual(['hc', '2026-11-01', 'en', 98, null]);   // not saved
+    expect($('.rep-st').textContent).toMatch(/whole numbers/);
+  });
+  it('is read-only for someone who cannot write the report', () => {
+    seed({ reports: { '2026-11-01|en': { notes: {}, summary: '', followups: '', adults: 10, kids: 2 } } });
+    const box = document.createElement('div'); box.innerHTML = headcountBox({ id: '2026-11-01', date: '2026-11-01' }, 'en', false);
+    expect(box.querySelector('input')).toBeNull(); expect(box.querySelector('.hc.ro .hc-total b').textContent).toBe('12');
+    box.innerHTML = headcountBox({ id: '2026-11-01', date: '2026-11-01' }, 'fr', false); expect(box.textContent).toContain('Not counted yet');
+  });
+});
+
